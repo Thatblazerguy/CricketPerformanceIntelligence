@@ -55,7 +55,11 @@ class DismissalKind(str, Enum):
     RUN_OUT = "run out"
     OBSTRUCTING_THE_FIELD = "obstructing the field"
     RETIRED_HURT = "retired hurt"
+    RETIRED_NOT_OUT = "retired not out"   # Cricsheet's newer spelling of a not-out retirement (Law 25.4.2)
     RETIRED_OUT = "retired out"
+    HANDLED_THE_BALL = "handled the ball"
+    HIT_THE_BALL_TWICE = "hit the ball twice"
+    TIMED_OUT = "timed out"
     UNKNOWN = "unknown"
 
 
@@ -104,6 +108,9 @@ BATTER_DISMISSED_KINDS = {
     DismissalKind.RUN_OUT,
     DismissalKind.OBSTRUCTING_THE_FIELD,
     DismissalKind.RETIRED_OUT,
+    DismissalKind.HANDLED_THE_BALL,
+    DismissalKind.HIT_THE_BALL_TWICE,
+    DismissalKind.TIMED_OUT,
 }
 
 # Extras that negate legal-ball status

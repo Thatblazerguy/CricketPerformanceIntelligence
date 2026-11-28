@@ -7,6 +7,7 @@ export const NAV_GROUPS = [
   { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: 'dashboard', hint: 'Dataset state and leaders' }] },
   { label: 'Players', items: [
     { to: '/players', label: 'Players', icon: 'players', hint: 'Search and rank players' },
+    { to: '/records', label: 'Records Explorer', icon: 'records', hint: 'Ask any records question' },
     { to: '/compare', label: 'Comparison', icon: 'compare', hint: 'Side-by-side profiles' },
     { to: '/matchups', label: 'Matchups', icon: 'matchups', hint: 'Batter vs bowler' },
     { to: '/scouting', label: 'Scouting', icon: 'scouting', hint: 'Find players by profile' },

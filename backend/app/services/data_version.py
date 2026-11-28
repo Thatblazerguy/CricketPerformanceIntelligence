@@ -37,6 +37,11 @@ def clear_analytics_caches() -> None:
     except Exception:  # pragma: no cover - defensive
         logger.debug("insights cache not cleared", exc_info=True)
     try:
+        from app.api.routes import game_style
+        game_style.clear_cache()  # player game-style peer baselines
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("game-style cache not cleared", exc_info=True)
+    try:
         from app.analytics import competition_common
         competition_common.clear_cache()  # team & venue analytics
     except Exception:  # pragma: no cover - defensive
@@ -72,6 +77,12 @@ def clear_analytics_caches() -> None:
         player_search.clear_cache()  # player directory search index + scoped career stats
     except Exception:  # pragma: no cover
         logger.debug("player search cache not cleared", exc_info=True)
+    try:
+        from app.records import engine as records_engine, interpreter as records_interpreter
+        records_engine.clear_cache()  # records explorer results, player profiles, coverage starts
+        records_interpreter.clear_cache()
+    except Exception:  # pragma: no cover
+        logger.debug("records cache not cleared", exc_info=True)
     logger.info("Analytics caches cleared after a data change")
 
 

@@ -29,12 +29,24 @@ import Icon from '../../components/icons';
 import { BarChart, LineChart } from '../../components/charts';
 import MatchCentreLink from '../../components/MatchCentreLink';
 import { BattingDeepDive, BowlingDeepDive } from './PlayerDeepAnalytics';
+import GameStyleTab, { StyleInsightCards } from './PlayerGameStyle';
 import { AnalyticsBasisNote, DataCoverageTab, usePlayerCoverage } from './DataCoverage';
 import { Tabs } from '../../components/ui';
+import { recordActivity } from '../../lib/activity';
+import { useRecordsOptions } from './AdvancedPlayerStats';
+import { activeFilterCount, emptyFilters, FilterPanel } from '../records/recordsUi';
+
+// In-depth filters: every records-engine condition except the ones the basic filters already set.
+const BASIC_KEYS = ['formats', 'gender', 'date_from', 'date_to', 'opposition', 'venue_ids', 'player_ids'];
+const ALL_RECORD_FORMATS = ['Test', 'ODI', 'T20I', 'T20', 'ODM', 'MDM'];
+const pickDeep = f => Object.fromEntries(Object.entries(f).filter(([k]) => !BASIC_KEYS.includes(k)));
+const DEEP_EMPTY = () => pickDeep(emptyFilters());
+const encodeDeep = o => { try { return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/=+$/, ''); } catch { return ''; } };
+const decodeDeep = s => { if (!s) return null; try { return pickDeep(JSON.parse(decodeURIComponent(escape(atob(s))))); } catch { return null; } };
 
 export default function PlayerProfile() {
   const { id } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // Filter State (the directory links with ?format= so the profile opens in a format the player played)
   const [format, setFormat] = useState(() => {
@@ -58,6 +70,22 @@ export default function PlayerProfile() {
       ? { powerplay: 'Powerplay (1–6)', middle: 'Middle (7–15)', death: 'Death (16–20)' }
       : null;
 
+  // In-depth (Statsguru-style) conditions: toss, batting order, result, innings, batting position, series,
+  // venue country, home/away… They drive the records-engine breakdown at the top of Overview, together
+  // with the format, years, opponent and venue above. Kept in the URL (?f=…&view=…) so a view can be shared.
+  const appliedDeep = useMemo(() => ({ ...DEEP_EMPTY(), ...(decodeDeep(searchParams.get('f')) || {}) }), [searchParams]);
+  const [deepDraft, setDeepDraft] = useState(appliedDeep);
+  const [deepOpen, setDeepOpen] = useState(() => activeFilterCount(appliedDeep) > 0);
+  useEffect(() => setDeepDraft(appliedDeep), [appliedDeep]);
+  const setDeepParams = patch => setSearchParams(prev => {
+    const next = new URLSearchParams(prev);
+    Object.entries(patch).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+    return next;
+  }, { replace: true });
+  const deepCount = activeFilterCount(appliedDeep);
+  const deepEncoded = deepCount ? encodeDeep(appliedDeep) : null;
+  const deepDirty = JSON.stringify(deepDraft) !== JSON.stringify(appliedDeep);
+
   // Active Tab
   const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'splits', 'opponents', 'trends', 'similar', 'coverage'
   const { coverage } = usePlayerCoverage(id);
@@ -67,6 +95,21 @@ export default function PlayerProfile() {
   const [metadataLoading, setMetadataLoading] = useState(true);
   const [metadataError, setMetadataError] = useState('');
 
+  // The breakdown's full condition set: basic filters above + in-depth conditions.
+  const recordFilters = useMemo(() => {
+    const opp = vsTeamId ? metadata?.teams?.find(t => String(t.id) === String(vsTeamId))?.name : null;
+    return {
+      ...emptyFilters(), ...appliedDeep,
+      formats: format ? [format] : ALL_RECORD_FORMATS,
+      date_from: appliedStartYear ? `${appliedStartYear}-01-01` : null,
+      date_to: appliedEndYear ? `${appliedEndYear}-12-31` : null,
+      opposition: opp ? [opp] : [],
+      venue_ids: venueId ? [String(venueId)] : [],
+    };
+  }, [appliedDeep, format, appliedStartYear, appliedEndYear, vsTeamId, venueId, metadata]);
+  const recordOptions = useRecordsOptions(recordFilters);
+  const applyDeep = () => setDeepParams({ f: activeFilterCount(deepDraft) ? encodeDeep(deepDraft) : '' });
+
   // Profile Analytics Data
   const [analytics, setAnalytics] = useState(null);
   const [playerBio, setPlayerBio] = useState(null);
@@ -75,7 +118,7 @@ export default function PlayerProfile() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  useEffect(() => { let active = true; getPlayer(id).then(data => { if (active) setPlayerBio(data); }).catch(() => {}); return () => { active = false; }; }, [id]);
+  useEffect(() => { let active = true; getPlayer(id).then(data => { if (active) { setPlayerBio(data); recordActivity('player', { key: id, label: data.full_name || data.name, sub: [data.nationality, data.role !== 'Unclassified' && data.role].filter(Boolean).join(' · '), href: `/players/${id}` }); } }).catch(() => {}); return () => { active = false; }; }, [id]);
 
   useEffect(() => {
     if (activeTab !== 'impact') return;
@@ -126,6 +169,7 @@ export default function PlayerProfile() {
         venue_id: venueId || undefined,
         bowling_style: bowlingStyle || undefined,
         phase: phase || undefined,
+        conditions: deepEncoded || undefined,
       };
 
       const res = await getPlayerAnalytics(id, params);
@@ -135,7 +179,7 @@ export default function PlayerProfile() {
     } finally {
       setLoading(false);
     }
-  }, [id, format, appliedStartYear, appliedEndYear, season, vsTeamId, venueId, bowlingStyle, phase]);
+  }, [id, format, appliedStartYear, appliedEndYear, season, vsTeamId, venueId, bowlingStyle, phase, deepEncoded]);
 
   useEffect(() => {
     fetchAnalytics();
@@ -203,6 +247,7 @@ export default function PlayerProfile() {
     setVenueId('');
     setBowlingStyle('');
     setPhase('');
+    setDeepParams({ f: '' });
   };
 
   const applyYearFilters = () => {
@@ -386,13 +431,13 @@ export default function PlayerProfile() {
           <div className="flex items-center gap-2">
             <Icon name="filter" size={14} className="text-slate-500" />
             <span className="text-[13px] font-semibold text-slate-100">Analysis filters</span>
-            {activeFiltersCount > 0 && (
+            {activeFiltersCount + deepCount > 0 && (
               <span className="bg-indigo-900/60 text-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-semibold border border-indigo-700/60">
-                {activeFiltersCount} active
+                {activeFiltersCount + deepCount} active
               </span>
             )}
           </div>
-          {(activeFiltersCount > 0 || startYear || endYear) && (
+          {(activeFiltersCount > 0 || deepCount > 0 || startYear || endYear) && (
             <button
               onClick={handleResetFilters}
               className="text-[11px] text-slate-400 hover:text-rose-400 transition-colors"
@@ -513,6 +558,31 @@ export default function PlayerProfile() {
             </select>
           </div>
         </div>
+        {/* In-depth (Statsguru-style) conditions */}
+        <div className="border-t border-line pt-3">
+          <button type="button" onClick={() => setDeepOpen(o => !o)} aria-expanded={deepOpen}
+            className="flex w-full items-center gap-2 text-left">
+            <Icon name="chevronDown" size={14} className={`text-slate-500 transition-transform ${deepOpen ? '' : '-rotate-90'}`} />
+            <span className="text-[13px] font-semibold text-slate-100">In-depth filters</span>
+            {deepCount > 0 && <span className="num rounded-full bg-accent/20 px-1.5 text-2xs text-accent-soft">{deepCount}</span>}
+            <span className="ml-1 hidden truncate text-2xs text-slate-500 sm:inline">Toss, batting first or chasing, result, innings, batting position, dismissal, series, season, venue country, home or away, debut</span>
+          </button>
+          {deepOpen && (
+            <div className="mt-4 space-y-5">
+              <FilterPanel value={{ ...recordFilters, ...deepDraft }} onChange={v => setDeepDraft(pickDeep(v))}
+                options={recordOptions} showPlayerFilters={false} hideBasics />
+              <div className="flex flex-col gap-3 border-t border-line-soft pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-2xs text-slate-500">Applies to Overview, Pace/spin &amp; phases, Opponents &amp; venues and Trajectory &amp; Form.</p>
+                <div className="flex items-center gap-2">
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={!activeFilterCount(deepDraft) && !deepCount}
+                    onClick={() => { setDeepDraft(DEEP_EMPTY()); setDeepParams({ f: '' }); }}>Clear in-depth filters</button>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={!deepDirty} onClick={applyDeep}>Apply in-depth filters</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="text-[11px] text-slate-500">
             {appliedStartYear || appliedEndYear ? `Showing ${appliedStartYear || 'all available years'}–${appliedEndYear || 'all available years'} · ${format || 'all formats'}` : `Showing all available years · ${format || 'all formats'}`}
@@ -526,6 +596,7 @@ export default function PlayerProfile() {
       {/* Navigation Tabs */}
       <Tabs value={activeTab} onChange={setActiveTab} tabs={[
         { id: 'overview', label: 'Overview' },
+        { id: 'style', label: 'Game style & DNA' },
         { id: 'batting', label: 'Batting deep dive' },
         { id: 'bowling', label: 'Bowling deep dive' },
         { id: 'splits', label: 'Pace/spin & phases' },
@@ -537,21 +608,28 @@ export default function PlayerProfile() {
       ]} />
 
       <AnalyticsBasisNote coverage={coverage} onOpen={() => setActiveTab('coverage')} />
+      {deepCount > 0 && analytics && !loading && !analytics.batting?.innings && !analytics.bowling?.innings_bowled && (
+        <p className="rounded-2xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-xs text-warn-soft">
+          No {format || ''} matches meet the in-depth filters. Clear one of them or choose another format.
+        </p>
+      )}
       {activeTab === 'coverage' && <DataCoverageTab playerId={id} coverage={coverage} />}
 
+      {activeTab === 'style' && <GameStyleTab playerId={id} params={deepParams} role={analytics?.primary_role} />}
       {activeTab === 'batting' && <BattingDeepDive playerId={id} params={deepParams} />}
       {activeTab === 'bowling' && <BowlingDeepDive playerId={id} params={deepParams} bowlingStyle={analytics?.bowling_style} />}
 
       {/* Loading & Error States */}
-      {!['batting', 'bowling', 'coverage'].includes(activeTab) && loading && <LoadingSpinner message="Computing delivery-level performance analytics…" />}
-      {!['batting', 'bowling', 'coverage'].includes(activeTab) && error && <ErrorState message={error} onRetry={fetchAnalytics} />}
+      {!['batting', 'bowling', 'coverage', 'style'].includes(activeTab) && loading && <LoadingSpinner message="Computing delivery-level performance analytics…" />}
+      {!['batting', 'bowling', 'coverage', 'style'].includes(activeTab) && error && <ErrorState message={error} onRetry={fetchAnalytics} />}
 
-      {!['batting', 'bowling', 'coverage'].includes(activeTab) && !loading && !error && analytics && (
+      {!['batting', 'bowling', 'coverage', 'style'].includes(activeTab) && !loading && !error && analytics && (
         <div className="space-y-8">
           {/* TAB 1: OVERVIEW & BENCHMARKS */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
-              {/* Tactical Strengths & Weaknesses Cards */}
+              {/* Evidence-backed style read (falls back to the threshold bullets if the style profile is unavailable) */}
+              <StyleInsightCards playerId={id} params={deepParams} role={analytics.primary_role} fallback={(
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-emerald-950/20 border border-emerald-800/40 rounded-xl p-4">
                   <h3 className="text-xs font-semibold text-emerald-400 mb-2 flex items-center gap-1.5">
@@ -581,6 +659,8 @@ export default function PlayerProfile() {
                   </ul>}
                 </div>
               </div>
+              )} />
+              <button type="button" onClick={() => setActiveTab('style')} className="text-2xs font-medium text-accent-soft hover:underline">Open the full game-style profile →</button>
 
               {/* Complete batting benchmarks */}
               <section className="space-y-3">

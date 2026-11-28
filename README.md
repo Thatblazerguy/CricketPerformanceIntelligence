@@ -434,7 +434,7 @@ source .venv/bin/activate
 pytest -v
 ```
 
-The suite (381 unit tests across 28 test modules, plus 107 integration tests) covers:
+The suite (474 unit tests across 35 test modules, plus 107 integration tests) covers:
 
 - Cricket rules: legal deliveries, balls faced, runs conceded, dismissal credit, zero-division handling
 - Cricsheet parsing, idempotent ingestion and sync
@@ -468,6 +468,7 @@ The suite (381 unit tests across 28 test modules, plus 107 integration tests) co
 | [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) | Engineering design notes, ML architecture & rationale |
 | [docs/HYBRID_DATA_ARCHITECTURE.md](docs/HYBRID_DATA_ARCHITECTURE.md) | Hybrid data engine & career coverage model |
 | [docs/SCORECARD_IMPORT_FORMAT.md](docs/SCORECARD_IMPORT_FORMAT.md) | Scorecard data interchange & import schema |
+| [docs/RECORDS_EXPLORER.md](docs/RECORDS_EXPLORER.md) | Records explorer, natural language query & milestone engine |
 | [docs/cricket-rules.md](docs/cricket-rules.md) | Scoring rules reference |
 | [docs/data-dictionary.md](docs/data-dictionary.md) | Schema and field definitions |
 | [docs/DATA_SYNC.md](docs/DATA_SYNC.md) | Cricsheet sync worker & background updates |

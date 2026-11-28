@@ -11,10 +11,16 @@ const BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '' : 'ht
 async function request(path, options = {}) {
   const url = `${BASE_URL}${path}`;
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
-  const response = await fetch(url, {
-    headers: { ...(isFormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers },
-    ...options,
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { ...(isFormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers },
+      ...options,
+    });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new Error("Couldn't reach the CPI API. The backend server isn't running or has restarted — start it (./start.sh) and try again.");
+  }
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({ detail: response.statusText }));
@@ -268,6 +274,7 @@ const qs = (params = {}) => {
   return q ? `?${q}` : '';
 };
 export const getPlayerInningsLog = (id, params = {}) => request(`/players/${id}/innings-log${qs(params)}`);
+export const getPlayerGameStyle = (id, params = {}) => request(`/players/${id}/game-style${qs(params)}`);
 export const getPlayerComparisonMetrics = (ids, params = {}) => request(`/players/compare/metrics${qs({ ids: ids.join(','), ...params })}`);
 export const getTeamAnalytics = (id, params = {}) => request(`/teams/${id}/analytics${qs(params)}`);
 export const getTournaments = (params = {}) => request(`/tournaments${qs(params)}`);
@@ -338,3 +345,27 @@ export const dataHealth = {
   resolveFlag: (id, resolution) => request(`/data-health/reconciliation/${id}/resolve`, { method: 'POST', body: JSON.stringify({ resolution }) }),
   importScorecards: (bundle) => request('/data-health/scorecards/import', { method: 'POST', body: JSON.stringify(bundle) }),
 };
+
+// --- Records Explorer & Advanced Player Search (one shared engine; statistics are computed server-side) ---
+const postJson = (path, body, signal) => request(path, { method: 'POST', body: JSON.stringify(body), signal });
+export const recordsOptions = (params = {}) => request(`/records/options?${cleanQuery(params)}`);
+export const recordsInterpret = (question, signal) => postJson('/records/interpret', { question }, signal);
+export const recordsAsk = (question, signal) => postJson('/records/ask', { question }, signal);
+export const recordsSearch = (query, signal) => postJson('/records/search', query, signal);
+export const recordsPlayer = (body, signal) => postJson('/records/player', body, signal);
+export const recordsChat = (body, signal) => postJson('/records/chat', body, signal);
+export const recordsChatStatus = () => request('/records/chat/status');
+/** Downloads the CSV for a structured query (same rows and notes as the on-screen ranking). */
+export async function recordsCsv(query) {
+  const res = await fetch(`${BASE_URL}/records/search.csv`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query) });
+  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `cpi-records-${query.metric}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

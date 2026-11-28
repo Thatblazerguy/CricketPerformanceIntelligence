@@ -6,6 +6,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout';
 const Dashboard = lazy(() => import('./features/dashboard/Dashboard'));
 const Players = lazy(() => import('./features/players/Players'));
+const RecordsExplorer = lazy(() => import('./features/records/RecordsExplorer'));
 const PlayerProfile = lazy(() => import('./features/players/PlayerProfile'));
 const Matches = lazy(() => import('./features/matches/Matches'));
 const MatchDetail = lazy(() => import('./features/matches/MatchDetail'));
@@ -32,6 +33,7 @@ export default function App() {
           <Route index element={<Dashboard />} />
           <Route path="players" element={<Players />} />
           <Route path="players/:id" element={<PlayerProfile />} />
+          <Route path="records" element={<RecordsExplorer />} />
           <Route path="matches" element={<Matches />} />
           <Route path="matches/:id" element={<MatchDetail />} />
           <Route path="simulator" element={<MatchSimulator />} />

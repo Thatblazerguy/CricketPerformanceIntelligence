@@ -35,8 +35,8 @@ export default function Layout() {
     <div className="relative flex h-[100dvh] overflow-hidden text-slate-100">
       <Sidebar open={navOpen} onClose={() => setNavOpen(false)} collapsed={collapsed} onToggleCollapsed={() => setCollapsed(c => !c)} />
       <main ref={mainRef} onScroll={e => setScrolled(e.currentTarget.scrollTop > 4)} className="relative z-[1] min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-        <header className="sticky top-0 z-header px-3 pt-2.5 sm:px-5 lg:px-6 lg:pt-3">
-          <div className={`mx-auto flex h-12 max-w-[1480px] items-center gap-3 rounded-full px-2 transition-[background-color,box-shadow,border-color] duration-250 sm:px-3 ${scrolled ? 'glass' : 'border border-transparent'}`}>
+        <header className="sticky top-0 z-header px-3 pt-2 sm:px-5 lg:px-6">
+          <div className={`mx-auto flex h-11 max-w-[1480px] items-center gap-3 rounded-full px-2 transition-[background-color,box-shadow,border-color] duration-250 sm:px-3 ${scrolled ? 'glass' : 'border border-transparent'}`}>
             <Link to="/" className="shrink-0 rounded-[10px] lg:hidden" aria-label="CPI dashboard"><BrandMark size={28} /></Link>
             <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1.5 pl-1 text-[13px] sm:flex">
               {crumbs.map((c, i) => (
@@ -50,13 +50,13 @@ export default function Layout() {
             </nav>
             <span className="truncate text-[15px] font-semibold tracking-tight text-white sm:hidden">{crumbs[crumbs.length - 1]?.label || 'CPI'}</span>
             <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2">
-              <div className="flex min-w-0 flex-1 justify-end"><QuickSearch /></div>
+              <div className={`flex min-w-0 flex-1 justify-end ${location.pathname === '/' ? 'invisible w-0 flex-none overflow-hidden' : ''}`}><QuickSearch /></div>
               <DataFreshness compact className="hidden xl:inline-flex" />
               <ThemeSwitcher compact className="hidden sm:inline-flex" />
             </div>
           </div>
         </header>
-        <div key={location.pathname} className="page-enter mx-auto max-w-[1480px] px-4 pb-32 pt-5 sm:px-6 lg:px-8 lg:pb-16">
+        <div key={location.pathname} className="page-enter mx-auto max-w-[1480px] px-4 pb-32 pt-4 sm:px-6 lg:px-8 lg:pb-14">
           <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
         </div>
       </main>

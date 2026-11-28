@@ -1,21 +1,27 @@
 /**
- * Dashboard — the state of CPI's cricket data at a glance.
+ * Dashboard: search first, then the state of CPI's cricket data.
+ *
+ * Order: header, unified search (AI + Advanced), database KPIs, the
+ * intelligence grid, "continue where you left off", trending records, latest
+ * cricket, and database analytics at the bottom.
  *
  * Every figure is read from the API (no hardcoded statistics):
  *  - /dataset/coverage      totals, format mix, matches per year
  *  - /matches               most recent results
  *  - /tournaments           competition activity
  *  - /tournaments/detail    standings, leaders and scoring trends for a spotlight competition
+ *  - /records/*             AI search, record search and trending records (one records engine)
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getCoverage, getMatches, getTournamentDetail, getTournaments } from '../../services/api';
 import { useApi } from '../../hooks/useApi';
-import { Badge, Button, DashboardSkeleton, EmptyState, ErrorState, MatchLink, PageHeader, Panel, PlayerLink, Select, Skeleton, StatCard } from '../../components/ui';
+import { Badge, EmptyState, ErrorState, MatchLink, Panel, PlayerLink, Select, Skeleton } from '../../components/ui';
 import { BarChart, ColumnChart, MultiSeriesLine, PALETTE } from '../../components/charts';
 import MatchCentreLink from '../../components/MatchCentreLink';
 import Icon from '../../components/icons';
-import { NAV_GROUPS } from '../../components/navigation';
+import UnifiedSearch from './search/UnifiedSearch';
+import { ContinueSection, IntelligenceGrid, KpiStrip, SectionTitle, TrendingRecords } from './sections';
 import { fmtDec, fmtInt, FORMATS } from '../../lib/format';
 
 const FORMAT_NAME = Object.fromEntries(FORMATS.map(f => [f.id, f.label]));
@@ -30,76 +36,6 @@ function resultLine(m) {
 }
 
 /* ---------------------------------------------------------------- pieces */
-
-/** Area sparkline of matches per year (real coverage data). */
-function Sparkline({ values }) {
-  const w = 320, h = 72;
-  if (values.length < 2) return null;
-  const max = Math.max(...values, 1);
-  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, h - 4 - (v / max) * (h - 10)]);
-  const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-[72px] w-full" aria-hidden="true">
-      <defs><linearGradient id="hero-spark" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--c1)" stopOpacity="0.28" /><stop offset="100%" stopColor="var(--c1)" stopOpacity="0" /></linearGradient></defs>
-      <path d={`${line} L${w},${h} L0,${h} Z`} fill="url(#hero-spark)" />
-      <path d={line} fill="none" stroke="var(--c1)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-      <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r="3.5" fill="var(--c1)" stroke="var(--chart-bg)" strokeWidth="2" />
-    </svg>
-  );
-}
-
-function Hero({ c, years, lastYear, prevYear, yoy, formats, activeCount }) {
-  const spark = years.slice(-20);
-  return (
-    <section className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
-      <div className="panel-hero flex flex-col justify-between p-6 sm:p-7">
-        <div>
-          <div className="flex items-center gap-2 text-[13px] font-medium text-slate-400"><Icon name="ball" size={15} className="text-accent" />Matches in the database</div>
-          <div className="display-num mt-3 text-[52px] leading-none sm:text-[64px]">{fmtInt(c.total_matches)}</div>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {yoy !== null && <Badge variant={yoy >= 0 ? 'green' : 'red'}><span aria-hidden="true">{yoy >= 0 ? '▲' : '▼'}</span>{Math.abs(yoy).toFixed(0)}% vs {prevYear.year}{lastYear.year === new Date().getFullYear() ? ' (year to date)' : ''}</Badge>}
-            {lastYear && <Badge>{fmtInt(lastYear.matches)} in {lastYear.year}</Badge>}
-            <Badge variant="indigo">{formats.length} formats</Badge>
-          </div>
-        </div>
-        {spark.length >= 2 && (
-          <div className="mt-6">
-            <Sparkline values={spark.map(y => y.matches)} />
-            <div className="num mt-1 flex justify-between text-2xs text-slate-500"><span>{spark[0].year}</span><span>Matches per year</span><span>{spark[spark.length - 1].year}</span></div>
-          </div>
-        )}
-      </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-2">
-        <StatCard label="Players indexed" value={fmtInt(c.total_players)} sub="Unique identities" />
-        <StatCard label="Teams" value={fmtInt(c.total_teams)} sub="International and franchise" />
-        <StatCard label="Competitions" value={fmtInt(c.total_tournaments)} sub={activeCount ? `${activeCount}+ active in last 90 days` : 'Stored tournaments'} />
-        <StatCard label="Venues" value={fmtInt(c.total_venues)} sub="Grounds with matches" />
-        <StatCard label="Seasons" value={fmtInt(c.seasons?.length)} sub={c.seasons?.length ? `${c.seasons[0]} – ${c.seasons[c.seasons.length - 1]}` : null} />
-        <StatCard label="Latest import" value={c.last_ingestion ? new Date(c.last_ingestion).toLocaleDateString('en', { day: 'numeric', month: 'short' }) : null} sub={c.last_ingestion ? new Date(c.last_ingestion).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }) : 'Not recorded'} />
-      </div>
-    </section>
-  );
-}
-
-const EXPLORE = ['/players', '/matches', '/simulator', '/tournaments', '/scouting', '/auction'];
-
-/** Quick routes into the major sections (labels and hints from the nav model). */
-function Explore() {
-  const items = NAV_GROUPS.flatMap(g => g.items).filter(i => EXPLORE.includes(i.to)).sort((a, b) => EXPLORE.indexOf(a.to) - EXPLORE.indexOf(b.to));
-  return (
-    <nav aria-label="Explore CPI" className="scrollbar-none -mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 xl:grid-cols-6">
-      {items.map(i => (
-        <Link key={i.to} to={i.to} className="panel card-link group flex w-[11.5rem] shrink-0 flex-col gap-3 p-4 sm:w-auto">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/[0.06] text-slate-300"><Icon name={i.icon} size={18} /></span>
-          <span>
-            <span className="flex items-center justify-between text-[14px] font-semibold tracking-[-0.01em] text-white">{i.label}<Icon name="arrowRight" size={14} className="text-slate-600 transition-[transform,color] duration-200 group-hover:translate-x-0.5 group-hover:text-accent" /></span>
-            <span className="mt-0.5 block text-xs text-slate-500">{i.hint}</span>
-          </span>
-        </Link>
-      ))}
-    </nav>
-  );
-}
 
 function RecentMatches({ matches, loading }) {
   return (
@@ -292,7 +228,7 @@ function ActiveCompetitions({ rows, through }) {
 
 export default function Dashboard() {
   const { data: c, loading, error, refetch } = useApi(getCoverage);
-  const { data: recent, loading: recentLoading } = useApi(() => getMatches({ page: 1, page_size: 9 }));
+  const { data: recent, loading: recentLoading } = useApi(() => getMatches({ page: 1, page_size: 8 }));
   const { data: tourn } = useApi(getTournaments);
 
   const latest = recent?.matches?.[0]?.start_date;
@@ -304,53 +240,79 @@ export default function Dashboard() {
     return { spotlight: spot, active: recentList.slice(0, 8), through: ref };
   }, [tourn]);
 
-  if (loading) return <><PageHeader eyebrow="Overview" title="Ball-by-ball cricket archive" subtitle="Loading dataset state…" /><DashboardSkeleton /></>;
+  const header = (sub) => (
+    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 pt-0.5">
+      <div className="min-w-0">
+        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.03em] text-white sm:text-[28px]">Dashboard</h1>
+        <p className="mt-1 text-[13px] text-slate-400">{sub}</p>
+      </div>
+    </header>
+  );
+
   if (error) return <ErrorState message={error} onRetry={refetch} />;
 
-  const years = c.year_counts || [];
+  const years = c?.year_counts || [];
   const lastYear = years[years.length - 1];
   const prevYear = years[years.length - 2];
   const yoy = lastYear && prevYear && prevYear.matches ? ((lastYear.matches - prevYear.matches) / prevYear.matches) * 100 : null;
-  const formats = Object.entries(c.formats || {}).sort((a, b) => b[1] - a[1]);
+  const formats = Object.entries(c?.formats || {}).sort((a, b) => b[1] - a[1]);
   const formatTotal = formats.reduce((a, [, n]) => a + n, 0);
+  const recentYears = years.slice(-20);
 
   return (
-    <div className="space-y-6">
-      <PageHeader eyebrow="Overview" title="Ball-by-ball cricket archive"
-        subtitle={`Every delivery across ${formats.length} formats and ${fmtInt(c.total_tournaments)} competitions${latest ? `, with matches through ${latest}` : ''}.`}
-        actions={<>
-          <Button as={Link} to="/players" variant="secondary" size="sm" icon="players">Explore players</Button>
-          <Button as={Link} to="/simulator" variant="primary" size="sm" icon="simulator">Simulate a match</Button>
-        </>} />
+    <div className="space-y-5">
+      {header(c
+        ? `Search, compare and analyse every delivery across ${formats.length} formats and ${fmtInt(c.total_tournaments)} competitions${latest ? `, with matches through ${latest}` : ''}.`
+        : 'Search, compare and analyse ball-by-ball cricket.')}
 
-      <Hero c={c} years={years} lastYear={lastYear} prevYear={prevYear} yoy={yoy} formats={formats} activeCount={active.length} />
+      {/* 1. Search is the first thing on the page. */}
+      <UnifiedSearch />
 
-      <Explore />
+      {/* 2. Database overview */}
+      {loading ? <Skeleton className="h-[84px] rounded-[18px]" /> : c && <KpiStrip c={c} yoy={yoy} lastYear={lastYear} prevYear={prevYear} activeCount={active.length} />}
 
-      <div className="grid gap-5 xl:grid-cols-3">
-        <ColumnChart className="xl:col-span-2" height={250}
-          title="Match volume by year"
-          subtitle={`Matches with a recorded start date per calendar year${yoy !== null ? `. ${lastYear.year} is ${yoy >= 0 ? 'up' : 'down'} ${Math.abs(yoy).toFixed(0)}% on ${prevYear.year}${lastYear.year === new Date().getFullYear() ? ' so far' : ''}` : ''}.`}
-          data={years.slice(-20).map(y => ({ label: `'${String(y.year).slice(-2)}`, value: y.matches, tip: null, color: y === lastYear ? PALETTE[3] : PALETTE[0] }))
-            .map((d, i, arr) => ({ ...d, tip: <div><div className="mb-1 border-b border-line pb-1 font-semibold text-white">{years.slice(-20)[i].year}</div><div className="num">{fmtInt(d.value)} matches</div>{i > 0 && arr[i - 1].value ? <div className="num text-slate-400">{((d.value - arr[i - 1].value) / arr[i - 1].value * 100).toFixed(1)}% vs prior year</div> : null}</div> }))}
-          formatter={v => fmtInt(v)} barLabel="Matches" />
-        <BarChart title="Format mix" subtitle="Share of all stored matches by format."
-          data={formats.map(([f, n]) => ({ label: FORMAT_NAME[f] || f, value: n, color: FORMAT_COLOR[f], detail: `${((n / formatTotal) * 100).toFixed(1)}% of matches` }))}
-          formatter={v => `${fmtInt(v)} · ${((v / formatTotal) * 100).toFixed(0)}%`} unit="Matches" />
-      </div>
+      {/* 3. Where to go next */}
+      <IntelligenceGrid />
 
-      {spotlight.length > 0 ? <Spotlight options={spotlight} /> : tourn && <Panel title="Competition spotlight"><EmptyState message="No competition with enough recent matches to spotlight." /></Panel>}
+      {/* 4. Only shown when this device has real activity */}
+      <ContinueSection />
 
-      <div className="grid gap-5 xl:grid-cols-3">
-        <div className="xl:col-span-2"><RecentMatches matches={recent?.matches} loading={recentLoading} /></div>
-        {tourn ? <ActiveCompetitions rows={active} through={through} />
-          : <Panel title="Most active competitions"><div className="space-y-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-8" />)}</div></Panel>}
-      </div>
+      {/* 5. Live records from the records engine */}
+      <TrendingRecords latestDate={latest} />
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-2xs text-slate-500">
-        {c.last_ingestion && <span>Last ingestion {new Date(c.last_ingestion).toLocaleString()}</span>}
-        <span className="flex flex-wrap gap-1">{formats.map(([f]) => <Badge key={f}>{f}</Badge>)}</span>
-      </div>
+      {/* 6. Latest cricket (existing spotlight, results and competition activity) */}
+      <section aria-labelledby="cpi-latest" className="space-y-2.5">
+        <SectionTitle id="cpi-latest" title="Latest cricket" subtitle="Recent results, a competition in focus and where the cricket is being played." />
+        {spotlight.length > 0 ? <Spotlight options={spotlight} /> : tourn && <Panel title="Competition spotlight"><EmptyState message="No competition with enough recent matches to spotlight." /></Panel>}
+        <div className="grid gap-4 xl:grid-cols-3">
+          <div className="xl:col-span-2"><RecentMatches matches={recent?.matches} loading={recentLoading} /></div>
+          {tourn ? <ActiveCompetitions rows={active} through={through} />
+            : <Panel title="Most active competitions"><div className="space-y-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-8" />)}</div></Panel>}
+        </div>
+      </section>
+
+      {/* 7. Database analytics */}
+      {c && (
+        <section aria-labelledby="cpi-analytics" className="space-y-2.5">
+          <SectionTitle id="cpi-analytics" title="Database analytics" subtitle="What CPI holds, by year and by format." />
+          <div className="grid gap-4 xl:grid-cols-3">
+            <ColumnChart className="xl:col-span-2" height={220}
+              title="Match volume by year"
+              subtitle={`Matches with a recorded start date per calendar year${yoy !== null ? `. ${lastYear.year} is ${yoy >= 0 ? 'up' : 'down'} ${Math.abs(yoy).toFixed(0)}% on ${prevYear.year}${lastYear.year === new Date().getFullYear() ? ' so far' : ''}` : ''}.`}
+              data={recentYears.map(y => ({ label: `'${String(y.year).slice(-2)}`, value: y.matches, tip: null, color: y === lastYear ? PALETTE[3] : PALETTE[0] }))
+                .map((d, i, arr) => ({ ...d, tip: <div><div className="mb-1 border-b border-line pb-1 font-semibold text-white">{recentYears[i].year}</div><div className="num">{fmtInt(d.value)} matches</div>{i > 0 && arr[i - 1].value ? <div className="num text-slate-400">{((d.value - arr[i - 1].value) / arr[i - 1].value * 100).toFixed(1)}% vs prior year</div> : null}</div> }))}
+              formatter={v => fmtInt(v)} barLabel="Matches" />
+            <BarChart title="Format mix" subtitle="Share of all stored matches by format."
+              data={formats.map(([f, n]) => ({ label: FORMAT_NAME[f] || f, value: n, color: FORMAT_COLOR[f], detail: `${((n / formatTotal) * 100).toFixed(1)}% of matches` }))}
+              formatter={v => `${fmtInt(v)} · ${((v / formatTotal) * 100).toFixed(0)}%`} unit="Matches" />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-2xs text-slate-500">
+            {c.last_ingestion && <span>Last ingestion {new Date(c.last_ingestion).toLocaleString()}</span>}
+            {c.seasons?.length > 0 && <span>{fmtInt(c.seasons.length)} seasons · {c.seasons[0]} – {c.seasons[c.seasons.length - 1]}</span>}
+            <span className="flex flex-wrap gap-1">{formats.map(([f]) => <Badge key={f}>{f}</Badge>)}</span>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

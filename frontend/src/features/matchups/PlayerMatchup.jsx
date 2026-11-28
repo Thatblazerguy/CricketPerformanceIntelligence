@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getMatchupPlayerVenues, getPlayerMatchup } from '../../services/api';
 import { useUrlFilters } from '../../hooks/useFilters';
+import { recordActivity } from '../../lib/activity';
 import { Badge, Button, Callout, DashboardSkeleton, DataTable, EmptyState, ErrorState, FilterBar, FilterField, MatchLink, Panel, SampleBadge, Select, StatCard, Tabs } from '../../components/ui';
 import { matchUrl } from '../../components/MatchLink';
 import { BarChart, ColumnChart, DonutChart, GroupedBarChart, MultiSeriesLine, PALETTE } from '../../components/charts';
@@ -42,6 +43,7 @@ export default function PlayerMatchup() {
     getPlayerMatchup(params).then(r => {
       setData(r);
       setNames({ batter: r.batter.name, bowler: r.bowler.name });
+      recordActivity('matchup', { key: `p|${f.batter}|${f.bowler}`, label: `${r.batter.name} v ${r.bowler.name}`, sub: `Batter v bowler${f.pformat ? ` · ${f.pformat}` : ''}`, href: `${window.location.pathname}${window.location.search}` });
       setSeasonOpts(s => [...new Set([...s, ...r.seasons.map(x => x.season)])].sort().reverse());
     }).catch(e => setError(e.message)).finally(() => setLoading(false));
   };

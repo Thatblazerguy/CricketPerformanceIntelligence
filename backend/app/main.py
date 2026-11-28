@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.api.routes import health, players, matches, analytics, scouting, ingestion, teams, matchups, auction, auction_extras, win_probability, simulator, xi
-from app.api.routes import data_sync, insights, scouting_v2, competition, auction_analytics, data_health
+from app.api.routes import data_sync, insights, scouting_v2, competition, auction_analytics, data_health, records, game_style
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -38,8 +38,10 @@ prefix = settings.API_V1_PREFIX
 app.include_router(health.router, prefix=prefix, tags=["Health"])
 # Insight routes first so /players/compare/metrics is not captured by /players/{player_id}.
 app.include_router(insights.router, prefix=prefix, tags=["Insights"])
+app.include_router(game_style.router, prefix=prefix, tags=["Player Game Style"])
 # Hybrid coverage routes (/players/{id}/coverage|career|reconstruction) before the generic players router.
 app.include_router(data_health.router, prefix=prefix, tags=["Data Health"])
+app.include_router(records.router, prefix=prefix, tags=["Records Explorer"])
 app.include_router(players.router, prefix=prefix, tags=["Players"])
 app.include_router(matches.router, prefix=prefix, tags=["Matches"])
 app.include_router(win_probability.router, prefix=prefix, tags=["Win Probability"])

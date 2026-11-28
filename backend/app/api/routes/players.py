@@ -1100,6 +1100,26 @@ def get_player(player_id: str, db: Session = Depends(get_db)):
     )
 
 
+def _conditions_scope(db: Session, player_id: str, encoded: str, fmt: Optional[str]) -> dict:
+    """Decode the profile's in-depth conditions and resolve them to this player's matches / innings."""
+    import base64
+    import json as _json
+    from app.records import engine as records_engine
+    from app.records.query import Filters
+    try:
+        raw = _json.loads(base64.b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8"))
+        drop = {"formats", "gender", "player_ids", "date_from", "date_to", "opposition", "venue_ids"}
+        row = db.execute(text("""
+            SELECT lower(c.gender) FROM match_appearances a JOIN canonical_matches c ON c.id = a.canonical_match_id
+            WHERE a.player_id = :p GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"""), {"p": player_id}).first()
+        formats = [fmt] if fmt in ("Test", "ODI", "T20I", "T20", "ODM", "MDM") else ["Test", "ODI", "T20I", "T20", "ODM", "MDM"]
+        filters = Filters(**{k: v for k, v in raw.items() if k not in drop}, formats=formats,
+                          gender=row[0] if row and row[0] in ("male", "female") else "male")
+    except Exception as exc:   # malformed or out-of-range conditions
+        raise HTTPException(status_code=422, detail=f"Invalid in-depth conditions: {exc}") from exc
+    return records_engine.player_scope(db, filters, player_id)
+
+
 @router.get("/players/{player_id}/analytics", response_model=PlayerAnalyticsResponse)
 def get_player_analytics(
     player_id: str,
@@ -1114,6 +1134,7 @@ def get_player_analytics(
     venue_id: Optional[str] = None,
     bowling_style: Optional[str] = None,
     phase: Optional[str] = None,
+    conditions: Optional[str] = Query(None, description="In-depth (records-engine) conditions: base64 JSON Filters"),
     db: Session = Depends(get_db),
 ):
     if start_year is not None and end_year is not None and start_year > end_year:
@@ -1157,7 +1178,24 @@ def get_player_analytics(
         match_conds.append("(m.team1_id = :vs_team_id OR m.team2_id = :vs_team_id)")
         params["vs_team_id"] = vs_team_id
 
+    # In-depth conditions (toss, batting order, result, innings, batting position, series, venue
+    # country, home/away…) are resolved by the records engine into this player's matching matches
+    # and innings, so both pages agree on what each condition means.
+    bat_scope, bowl_scope = [], []
+    if conditions:
+        scope = _conditions_scope(db, player_id, conditions, format)
+        match_conds.append("m.id = ANY(:scope_mids)")
+        params["scope_mids"] = scope["match_ids"]
+        if scope["bat_innings"] is not None:
+            bat_scope.append("(mi.match_id || ':' || mi.innings_number) = ANY(:scope_bat)")
+            params["scope_bat"] = scope["bat_innings"]
+        if scope["bowl_innings"] is not None:
+            bowl_scope.append("(mi.match_id || ':' || mi.innings_number) = ANY(:scope_bowl)")
+            params["scope_bowl"] = scope["bowl_innings"]
+
     match_filter_sql = " AND ".join(match_conds)
+    bat_match_sql = " AND ".join(match_conds + bat_scope)
+    bowl_match_sql = " AND ".join(match_conds + bowl_scope)
 
     # Batting filter SQL
     bat_conds = ["mi.is_super_over = FALSE"]
@@ -1203,7 +1241,7 @@ def get_player_analytics(
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
     LEFT JOIN player_attributes pa ON d.bowler_id = pa.player_id AND pa.attribute_type = 'bowling_style'
-    WHERE d.batter_id = :pid AND {match_filter_sql} AND {bat_filter_sql}
+    WHERE d.batter_id = :pid AND {bat_match_sql} AND {bat_filter_sql}
     """
     bat_res = db.execute(text(sql_bat), params).fetchone()
     b_matches = bat_res[0] if bat_res else 0
@@ -1222,7 +1260,7 @@ def get_player_analytics(
     JOIN matches m ON mi.match_id = m.id
     LEFT JOIN player_attributes pa ON d.bowler_id = pa.player_id AND pa.attribute_type = 'bowling_style'
     WHERE w.player_out_id = :pid AND w.is_batter_dismissed = TRUE
-      AND {match_filter_sql} AND {bat_filter_sql}
+      AND {bat_match_sql} AND {bat_filter_sql}
     """
     b_dismissals = db.execute(text(sql_wkts), params).scalar() or 0
     b_not_outs = max(0, b_innings - b_dismissals)
@@ -1234,7 +1272,7 @@ def get_player_analytics(
         JOIN match_innings mi ON d.innings_id = mi.id
         JOIN matches m ON mi.match_id = m.id
         LEFT JOIN player_attributes pa ON d.bowler_id = pa.player_id AND pa.attribute_type = 'bowling_style'
-        WHERE d.batter_id = :pid AND {match_filter_sql} AND {bat_filter_sql}
+        WHERE d.batter_id = :pid AND {bat_match_sql} AND {bat_filter_sql}
         GROUP BY d.innings_id
     ) sub ORDER BY inn_runs DESC LIMIT 1
     """
@@ -1277,7 +1315,7 @@ def get_player_analytics(
     FROM deliveries d
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
-    WHERE d.bowler_id = :pid AND {match_filter_sql} AND {bowl_filter_sql}
+    WHERE d.bowler_id = :pid AND {bowl_match_sql} AND {bowl_filter_sql}
     """
     bowl_res = db.execute(text(sql_bowl), params).fetchone()
     bo_innings = bowl_res[0] if bowl_res else 0
@@ -1293,7 +1331,7 @@ def get_player_analytics(
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
     WHERE d.bowler_id = :pid AND w.is_bowler_wicket = TRUE
-      AND {match_filter_sql} AND {bowl_filter_sql}
+      AND {bowl_match_sql} AND {bowl_filter_sql}
     """
     bo_wkts = db.execute(text(sql_bowl_wkts), params).scalar() or 0
 
@@ -1333,7 +1371,7 @@ def get_player_analytics(
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
     JOIN player_attributes pa ON d.bowler_id = pa.player_id AND pa.attribute_type = 'bowling_type'
-    WHERE d.batter_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE
+    WHERE d.batter_id = :pid AND {bat_match_sql} AND mi.is_super_over = FALSE
     GROUP BY LOWER(pa.attribute_value)
     HAVING LOWER(pa.attribute_value) IN ('pace', 'spin')
     """
@@ -1349,7 +1387,7 @@ def get_player_analytics(
     JOIN matches m ON mi.match_id = m.id
     JOIN player_attributes pa ON d.bowler_id = pa.player_id AND pa.attribute_type = 'bowling_type'
     WHERE w.player_out_id = :pid AND w.is_batter_dismissed = TRUE
-      AND {match_filter_sql} AND mi.is_super_over = FALSE
+      AND {bat_match_sql} AND mi.is_super_over = FALSE
     GROUP BY LOWER(pa.attribute_value)
     """
     ps_wkt_map = {r[0]: r[1] for r in db.execute(text(sql_ps_wkts), params).fetchall()}
@@ -1389,7 +1427,7 @@ def get_player_analytics(
     FROM deliveries d
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
-    WHERE d.batter_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE
+    WHERE d.batter_id = :pid AND {bat_match_sql} AND mi.is_super_over = FALSE
     GROUP BY d.phase
     """
     pb_rows = db.execute(text(sql_phases_bat), params).fetchall()
@@ -1403,7 +1441,7 @@ def get_player_analytics(
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
     WHERE w.player_out_id = :pid AND w.is_batter_dismissed = TRUE
-      AND {match_filter_sql} AND mi.is_super_over = FALSE
+      AND {bat_match_sql} AND mi.is_super_over = FALSE
     GROUP BY d.phase
     """
     pb_wkt_map = {r[0]: r[1] for r in db.execute(text(sql_pb_wkts), params).fetchall()}
@@ -1441,7 +1479,7 @@ def get_player_analytics(
         FROM deliveries d
         JOIN match_innings mi ON d.innings_id = mi.id
         JOIN matches m ON mi.match_id = m.id
-        WHERE d.bowler_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE
+        WHERE d.bowler_id = :pid AND {bowl_match_sql} AND mi.is_super_over = FALSE
       ), innings_lengths AS (
         SELECT d.innings_id, MAX(d.over_number) + 1 AS innings_overs
         FROM deliveries d JOIN selected_innings si ON si.innings_id = d.innings_id
@@ -1501,7 +1539,7 @@ def get_player_analytics(
       JOIN matches m ON mi.match_id = m.id
       JOIN player_attributes pa ON pa.player_id = d.bowler_id AND pa.attribute_type = 'bowling_type'
       LEFT JOIN wickets w ON w.delivery_id = d.id AND w.is_bowler_wicket = TRUE
-      WHERE d.bowler_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE
+      WHERE d.bowler_id = :pid AND {bowl_match_sql} AND mi.is_super_over = FALSE
       GROUP BY 1 HAVING LOWER(pa.attribute_value) IN ('pace','spin')
     """), params).mappings().all()
     bowling_pace_spin_items = []
@@ -1622,7 +1660,7 @@ def get_player_analytics(
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
     JOIN teams t ON t.id = (CASE WHEN mi.batting_team_id = m.team1_id THEN m.team2_id ELSE m.team1_id END)
-    WHERE d.batter_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE
+    WHERE d.batter_id = :pid AND {bat_match_sql} AND mi.is_super_over = FALSE
     GROUP BY t.id, t.name
     ORDER BY runs DESC
     LIMIT 12
@@ -1655,7 +1693,7 @@ def get_player_analytics(
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
     JOIN venues v ON m.venue_id = v.id
-    WHERE d.batter_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE
+    WHERE d.batter_id = :pid AND {bat_match_sql} AND mi.is_super_over = FALSE
     GROUP BY v.id, v.name, v.city
     ORDER BY runs DESC
     LIMIT 10
@@ -1686,7 +1724,7 @@ def get_player_analytics(
     FROM deliveries d
     JOIN match_innings mi ON d.innings_id = mi.id
     JOIN matches m ON mi.match_id = m.id
-    WHERE d.batter_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE AND m.start_date IS NOT NULL
+    WHERE d.batter_id = :pid AND {bat_match_sql} AND mi.is_super_over = FALSE AND m.start_date IS NOT NULL
     GROUP BY 1
     ORDER BY 1 ASC
     """
@@ -1719,7 +1757,7 @@ def get_player_analytics(
     JOIN matches m ON mi.match_id = m.id
     JOIN teams t ON t.id = (CASE WHEN mi.batting_team_id = m.team1_id THEN m.team2_id ELSE m.team1_id END)
     JOIN venues v ON m.venue_id = v.id
-    WHERE d.batter_id = :pid AND {match_filter_sql} AND mi.is_super_over = FALSE AND m.start_date IS NOT NULL
+    WHERE d.batter_id = :pid AND {bat_match_sql} AND mi.is_super_over = FALSE AND m.start_date IS NOT NULL
     GROUP BY m.id, m.start_date, m.match_format, t.name, v.name
     ORDER BY m.start_date DESC
     LIMIT 10

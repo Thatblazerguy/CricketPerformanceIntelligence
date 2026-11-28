@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getCompetitionSeasons, getMatchupTeamOptions, getMatchupTeamVenues, getTeamEncounters, getTeamMatchup } from '../../services/api';
 import { useUrlFilters } from '../../hooks/useFilters';
+import { recordActivity } from '../../lib/activity';
 import { Badge, Button, Callout, DashboardSkeleton, DataTable, EmptyState, ErrorState, FilterBar, FilterField, MatchLink, Panel, SampleBadge, Select, Tabs } from '../../components/ui';
 import { matchUrl } from '../../components/MatchLink';
 import { ColumnChart, GroupedBarChart } from '../../components/charts';
@@ -49,7 +50,7 @@ export default function TeamMatchup() {
   const load = () => {
     if (!f.a || !f.b || f.a === f.b) { setData(null); return; }
     setLoading(true); setError(null);
-    getTeamMatchup({ ...params, page_size: 10 }).then(setData).catch(e => setError(e.message)).finally(() => setLoading(false));
+    getTeamMatchup({ ...params, page_size: 10 }).then(d => { setData(d); const a = nameOf(f.a), b = nameOf(f.b); if (a && b) recordActivity('matchup', { key: `t|${f.a}|${f.b}`, label: `${a} v ${b}`, sub: `Team matchup${f.format ? ` · ${f.format}` : ''}`, href: `${window.location.pathname}${window.location.search}` }); }).catch(e => setError(e.message)).finally(() => setLoading(false));
   };
   useEffect(load, [JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
 

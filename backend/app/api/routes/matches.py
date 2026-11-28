@@ -93,9 +93,12 @@ def list_matches(
     venue: Optional[str] = Query(None, max_length=160),
     country: Optional[str] = Query(None, max_length=120),
     result: Optional[str] = Query(None, max_length=120),
+    gender: Optional[str] = Query(None, pattern="^(male|female)$"),
     db: Session = Depends(get_db),
 ):
     stmt = select(Match).order_by(Match.start_date.desc())
+    if gender:
+        stmt = stmt.where(Match.gender == gender)
     if format:
         stmt = stmt.where(Match.match_format == format)
     if season:

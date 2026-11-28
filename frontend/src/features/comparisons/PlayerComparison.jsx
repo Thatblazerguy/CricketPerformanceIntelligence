@@ -1,6 +1,7 @@
 /** Role-aware, format-aware comparison backed by the player analytics API. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
+import { recordActivity } from '../../lib/activity';
 import { getPlayers, getPlayer, getPlayerAnalytics, getPlayerFilterMetadata, getScoutingOptions } from '../../services/api';
 import { LoadingSpinner, EmptyState, PageHeader } from '../../components/ui';
 import { BarChart, RadarChart } from '../../components/charts';
@@ -111,6 +112,14 @@ export default function PlayerComparison() {
         return { player, analytics };
       }));
       setPlayers(loaded.map(row => row.player));
+      if (loaded.length >= 2) {
+        recordActivity('comparison', {
+          key: [...selectedIds].sort().join(','),
+          label: loaded.map(row => row.player.name).join(' v '),
+          sub: `${filters.format || 'All formats'} comparison`,
+          href: `/compare?players=${selectedIds.join(',')}`,
+        });
+      }
       setAnalyticsById(Object.fromEntries(loaded.map(row => [row.player.id, row.analytics])));
     } catch (err) { setError(err.message || 'Could not load player comparison.'); }
     finally { setLoading(false); }

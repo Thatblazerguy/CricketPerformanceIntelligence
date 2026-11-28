@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getMatchSimOptions, getSimJob, startMatchSim, startMonteCarloSim, validateMatchSim } from '../../../services/api';
 import { localIssues, requestBody } from './session';
+import { recordActivity } from '../../../lib/activity';
 import XiEditor from './XiEditor';
 import MatchResult, { PlayerLink } from './MatchResult';
 import MonteCarloResults from './MonteCarloResults';
@@ -122,9 +123,16 @@ export default function FullMatchSimulator({ sim }) {
     } catch (e) { setError(e.message); } finally { setValidating(false); }
   }
 
-  const runMatch = () => run(() => startMatchSim(requestBody(session)), result => { update({ match: { ...result, names } }); setResultTab('match'); });
+  const runMatch = () => run(() => startMatchSim(requestBody(session)), result => {
+    update({ match: { ...result, names } }); setResultTab('match');
+    recordActivity('simulation', { key: `m|${names.A}|${names.B}|${result.seed}`, label: `${names.A} v ${names.B}`, sub: `${session.format} · ${result.result || 'Simulated match'}`, href: '/simulator' });
+  });
   const runMc = () => run(() => startMonteCarloSim(requestBody(session, { simulations: Math.min(Number(session.simulations) || 500, maxSims) })),
-    result => { update({ monteCarlo: { ...result, names } }); setResultTab('mc'); });
+    result => {
+      update({ monteCarlo: { ...result, names } }); setResultTab('mc');
+      const pct = result.win_pct;
+      recordActivity('simulation', { key: `mc|${names.A}|${names.B}`, label: `${names.A} v ${names.B}`, sub: pct ? `${session.format} · Monte Carlo · ${names.A} ${pct.A}%, ${names.B} ${pct.B}%` : `${session.format} · Monte Carlo`, href: '/simulator' });
+    });
 
   const swapSides = () => update(s => ({ teams: { A: s.teams.B, B: s.teams.A }, validation: null, match: null, monteCarlo: null }));
 

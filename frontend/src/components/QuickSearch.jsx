@@ -58,7 +58,7 @@ export default function QuickSearch() {
       </button>
       <button onClick={() => setOpen(true)} className="btn btn-ghost btn-icon md:hidden" aria-label="Search players"><Icon name="search" size={17} /></button>
       {open && (
-        <div className="fixed inset-0 z-modal flex items-start justify-center bg-black/40 px-4 pt-[12vh] backdrop-blur-[8px] animate-fade-in" onMouseDown={() => setOpen(false)}>
+        <div className="visible fixed inset-0 z-modal flex items-start justify-center bg-black/40 px-4 pt-[12vh] backdrop-blur-[8px] animate-fade-in" onMouseDown={() => setOpen(false)}>
           <div role="dialog" aria-modal="true" aria-label="Search players" className="glass-pop w-full max-w-xl overflow-hidden rounded-[22px] animate-pop-in" onMouseDown={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 border-b border-line px-5">
               <Icon name="search" size={16} className="text-slate-500" />

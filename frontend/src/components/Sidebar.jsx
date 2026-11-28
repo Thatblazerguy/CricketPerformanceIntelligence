@@ -47,7 +47,7 @@ export default function Sidebar({ open, onClose, collapsed, onToggleCollapsed })
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
   // The sheet always shows labels; only the desktop rail compacts.
-  const compactCls = collapsed ? 'lg:w-[4.5rem]' : 'lg:w-[15.75rem]';
+  const compactCls = collapsed ? 'lg:w-[4.5rem]' : 'lg:w-[15.25rem]';
 
   return (
     <>
@@ -55,21 +55,21 @@ export default function Sidebar({ open, onClose, collapsed, onToggleCollapsed })
       <div className={`fixed inset-y-0 left-0 z-drawer flex shrink-0 p-2.5 transition-[transform,width] duration-350 ease-out lg:static lg:z-nav lg:translate-x-0 lg:p-3 lg:pr-0 ${open ? 'translate-x-0' : '-translate-x-[105%]'}`}>
         <aside aria-label="Primary"
           className={`glass flex w-[17rem] flex-col overflow-hidden rounded-[24px] transition-[width] duration-350 ease-out ${compactCls}`}>
-          <div className={`flex h-16 shrink-0 items-center justify-between gap-2 overflow-hidden ${collapsed ? 'px-4 lg:justify-center lg:px-0' : 'px-4'}`}>
+          <div className={`flex h-14 shrink-0 items-center justify-between gap-2 overflow-hidden ${collapsed ? 'px-4 lg:justify-center lg:px-0' : 'px-4'}`}>
             <NavLink to="/" aria-label="CPI dashboard" className="min-w-0 rounded-xl"><span className="lg:hidden"><Brand /></span><span className="hidden lg:block"><Brand compact={collapsed} /></span></NavLink>
             <button onClick={onClose} className="btn btn-ghost btn-icon h-8 w-8 lg:hidden" aria-label="Close navigation"><Icon name="close" size={16} /></button>
           </div>
 
           <nav className="scrollbar-none flex-1 overflow-y-auto px-2.5 pb-3">
             {NAV_GROUPS.map((group, gi) => (
-              <div key={group.label} className={gi ? 'mt-4' : 'mt-1'}>
+              <div key={group.label} className={gi ? 'mt-3' : 'mt-0.5'}>
                 <div className={`mb-1 px-3 text-[10.5px] font-semibold text-slate-500 ${collapsed ? 'lg:hidden' : ''}`}>{group.label}</div>
                 {collapsed && gi > 0 && <div className="mx-4 mb-2 hidden border-t border-line lg:block" aria-hidden="true" />}
                 <ul className="space-y-0.5">
                   {group.items.map(({ to, label, icon }) => (
                     <li key={to}>
                       <NavLink to={to === '/' ? to : `${to}${carryFilters()}`} end={to === '/'} title={collapsed ? label : undefined}
-                        className={({ isActive }) => `group relative flex h-9 items-center gap-3 rounded-xl px-3 text-[13px] transition-[background-color,color,box-shadow] duration-180 ease-out ${collapsed ? 'lg:mx-auto lg:w-11 lg:justify-center lg:px-0' : ''} ${isActive ? 'bg-white/[0.09] font-medium text-white shadow-[inset_0_0_0_0.5px_rgb(var(--line-strong))]' : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100'}`}>
+                        className={({ isActive }) => `group relative flex h-8 items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] transition-[background-color,color,box-shadow] duration-180 ease-out ${collapsed ? 'lg:mx-auto lg:w-10 lg:justify-center lg:px-0' : ''} ${isActive ? 'bg-white/[0.09] font-medium text-white shadow-[inset_0_0_0_0.5px_rgb(var(--line-strong))]' : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100'}`}>
                         {({ isActive }) => (
                           <>
                             <Icon name={icon} size={17} className={`transition-colors duration-180 ${isActive ? 'text-accent' : 'text-slate-500 group-hover:text-slate-300'}`} />

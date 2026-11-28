@@ -19,6 +19,13 @@ Rules applied (all consistent with ``app.domain.cricket_rules``):
   out is charged to the non-striker, not the striker); ``is_batter_dismissed``
   excludes retired hurt / retired not out.
 * Bowler wickets use ``wickets.is_bowler_wicket``.
+* Fielding (``scouting_field_innings``): catches (caught-and-bowled is the
+  bowler's catch; Cricsheet names no fielder for it), stumpings and run outs
+  where the source names the fielder.
+* Maidens: overs bowled entirely by one bowler with at least six legal balls
+  and no runs charged to the bowler (byes/leg-byes do not spoil a maiden).
+  ``maidens`` is NULL on rows built before the column existed, never 0 by
+  assumption (``scripts/build_records_support.py`` backfills it).
 * Batting position = order of first appearance at the crease (striker or
   non-striker) within the innings; the striker of the first ball is #1. A
   player dismissed without reaching the crease (timed out) takes the position
@@ -137,12 +144,28 @@ DDL = [
         PRIMARY KEY (innings_id, player_id)
     )
     """,
+    "ALTER TABLE scouting_bowl_innings ADD COLUMN IF NOT EXISTS maidens integer",
+    """
+    CREATE TABLE IF NOT EXISTS scouting_field_innings (
+        player_id varchar(36) NOT NULL,
+        innings_id varchar(36) NOT NULL,
+        match_id varchar(36) NOT NULL,
+        innings_number smallint NOT NULL,
+        batting_team_id varchar(36),
+        catches integer NOT NULL DEFAULT 0,
+        stumpings integer NOT NULL DEFAULT 0,
+        run_outs integer NOT NULL DEFAULT 0,
+        PRIMARY KEY (innings_id, player_id)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_sfi_match ON scouting_field_innings (match_id)",
+    "CREATE INDEX IF NOT EXISTS ix_sfi_player ON scouting_field_innings (player_id)",
     "CREATE INDEX IF NOT EXISTS ix_sboi_scope ON scouting_bowl_innings (match_format, gender, player_id)",
     "CREATE INDEX IF NOT EXISTS ix_sboi_player ON scouting_bowl_innings (player_id, start_date)",
     "CREATE INDEX IF NOT EXISTS ix_sboi_match ON scouting_bowl_innings (match_id)",
 ]
 
-TABLES = ("scouting_bat_innings", "scouting_bat_vs_style", "scouting_bowl_innings")
+TABLES = ("scouting_bat_innings", "scouting_bat_vs_style", "scouting_bowl_innings", "scouting_field_innings")
 
 
 def ensure_tables(conn) -> None:
@@ -312,8 +335,17 @@ INSERT INTO scouting_bowl_innings (
     legal_balls, runs, runs_sq, wickets, dots, fours, sixes, wides, noballs,
     pp_balls, pp_runs, pp_wkts, pp_dots, pp_bnd, mid_balls, mid_runs, mid_wkts, mid_dots, mid_bnd,
     death_balls, death_runs, death_wkts, death_dots, death_bnd,
-    wk_bowled, wk_lbw, wk_caught, wk_stumped, wk_other)
+    wk_bowled, wk_lbw, wk_caught, wk_stumped, wk_other, maidens)
 WITH ctx AS ({ctx}),
+overs AS (
+    SELECT innings_id, over_number, MIN(bowler_id) AS bowler_id, COUNT(DISTINCT bowler_id) AS bowlers,
+           COUNT(*) FILTER (WHERE legal) AS legal, SUM(bowling_runs) AS conceded
+    FROM _scout_sd WHERE bowler_id IS NOT NULL GROUP BY 1, 2
+),
+mdn AS (
+    SELECT innings_id, bowler_id AS player_id, COUNT(*) AS maidens FROM overs
+    WHERE bowlers = 1 AND legal >= 6 AND conceded = 0 GROUP BY 1, 2
+),
 wk AS (
     SELECT sd.id AS delivery_id,
         COUNT(*) AS wkts,
@@ -364,9 +396,83 @@ SELECT a.player_id, a.innings_id, c.match_id, c.match_format, c.gender, c.start_
        a.pp_balls, a.pp_runs, a.pp_wkts, a.pp_dots, a.pp_bnd, a.mid_balls, a.mid_runs, a.mid_wkts, a.mid_dots, a.mid_bnd,
        a.death_balls, a.death_runs, a.death_wkts, a.death_dots, a.death_bnd,
        a.wk_bowled, a.wk_lbw, a.wk_caught, a.wk_stumped,
-       a.wickets - a.wk_bowled - a.wk_lbw - a.wk_caught - a.wk_stumped
+       a.wickets - a.wk_bowled - a.wk_lbw - a.wk_caught - a.wk_stumped,
+       COALESCE(mx.maidens, 0)
 FROM agg a JOIN ctx c ON c.innings_id = a.innings_id
+LEFT JOIN mdn mx ON mx.innings_id = a.innings_id AND mx.player_id = a.player_id
 """
+
+# Fielding per (innings, fielder). ``{source}`` is the scoped-delivery temp table during a rebuild,
+# or the deliveries table itself for a one-off backfill.
+_FIELD_SELECT = """
+SELECT CASE WHEN w.dismissal_type = 'caught and bowled' THEN sd.bowler_id ELSE w.fielder_id END AS player_id,
+       sd.innings_id, MIN(mi.match_id), MIN(mi.innings_number), MIN(mi.batting_team_id),
+       COUNT(*) FILTER (WHERE w.dismissal_type IN ('caught', 'caught and bowled')),
+       COUNT(*) FILTER (WHERE w.dismissal_type = 'stumped'),
+       COUNT(*) FILTER (WHERE w.dismissal_type = 'run out')
+FROM wickets w JOIN {source} sd ON sd.id = w.delivery_id
+JOIN match_innings mi ON mi.id = sd.innings_id AND NOT mi.is_super_over
+{extra}
+WHERE w.dismissal_type IN ('caught', 'caught and bowled', 'stumped', 'run out')
+  AND (CASE WHEN w.dismissal_type = 'caught and bowled' THEN sd.bowler_id ELSE w.fielder_id END) IS NOT NULL
+  {where}
+GROUP BY 1, 2
+"""
+_FIELD_INSERT = ("INSERT INTO scouting_field_innings (player_id, innings_id, match_id, innings_number, batting_team_id, "
+                 "catches, stumpings, run_outs) ")
+
+
+def backfill_fielding(db: Session) -> int:
+    """Build ``scouting_field_innings`` for every match if it is empty. Commits."""
+    ensure_tables(db.connection())
+    if db.execute(text("SELECT EXISTS (SELECT 1 FROM scouting_field_innings)")).scalar():
+        return 0
+    n = db.execute(text(_FIELD_INSERT + _FIELD_SELECT.format(source="deliveries", extra="", where=""))).rowcount
+    db.execute(text("ANALYZE scouting_field_innings"))
+    db.commit()
+    return n
+
+
+# Backfill for rows built before ``maidens`` existed (same rule as the insert above): maidens per
+# (innings, bowler) go into a temp table, then rows are updated by primary key.
+_MAIDENS_TEMP = """
+CREATE TEMP TABLE _mdn ON COMMIT DROP AS
+WITH overs AS (
+    SELECT d.innings_id, d.over_number, MIN(d.bowler_id) AS bowler_id, COUNT(DISTINCT d.bowler_id) AS bowlers,
+           COUNT(*) FILTER (WHERE d.is_legal_ball) AS legal, SUM(d.bowling_runs) AS conceded
+    FROM deliveries d JOIN match_innings mi ON mi.id = d.innings_id AND NOT mi.is_super_over
+    JOIN matches m ON m.id = mi.match_id
+    WHERE m.match_format = :fmt AND d.bowler_id IS NOT NULL
+    GROUP BY 1, 2
+)
+SELECT innings_id, bowler_id, COUNT(*) AS maidens FROM overs
+WHERE bowlers = 1 AND legal >= 6 AND conceded = 0 GROUP BY 1, 2
+"""
+
+
+def backfill_maidens(db: Session, formats: Iterable[str] = ALL_FORMATS) -> dict:
+    """Fill ``maidens`` where it is NULL. Idempotent; one transaction (and commit) per format."""
+    ensure_tables(db.connection())
+    db.commit()
+    out = {}
+    for fmt in formats:
+        pending = db.execute(text("SELECT COUNT(*) FROM scouting_bowl_innings WHERE match_format = :fmt AND maidens IS NULL"),
+                             {"fmt": fmt}).scalar()
+        if not pending:
+            out[fmt] = 0
+            continue
+        db.execute(text("DROP TABLE IF EXISTS _mdn"))
+        db.execute(text(_MAIDENS_TEMP), {"fmt": fmt})
+        db.execute(text("CREATE INDEX ON _mdn (innings_id, bowler_id)"))
+        db.execute(text("ANALYZE _mdn"))
+        db.execute(text("""UPDATE scouting_bowl_innings s SET maidens = COALESCE(m.maidens, 0)
+            FROM scouting_bowl_innings s2 LEFT JOIN _mdn m ON m.innings_id = s2.innings_id AND m.bowler_id = s2.player_id
+            WHERE s2.match_format = :fmt AND s2.maidens IS NULL
+              AND s.innings_id = s2.innings_id AND s.player_id = s2.player_id"""), {"fmt": fmt})
+        db.commit()
+        out[fmt] = pending
+        logger.info("maidens backfilled for %s: %s innings", fmt, pending)
+    return out
 
 
 def _rebuild_scope(db: Session, scope: str, params: dict) -> dict:
@@ -379,6 +485,7 @@ def _rebuild_scope(db: Session, scope: str, params: dict) -> dict:
     counts["bat"] = db.execute(text(_BAT_INSERT.format(ctx=ctx)), params).rowcount
     counts["style"] = db.execute(text(_STYLE_INSERT), params).rowcount
     counts["bowl"] = db.execute(text(_BOWL_INSERT.format(ctx=ctx)), params).rowcount
+    counts["field"] = db.execute(text(_FIELD_INSERT + _FIELD_SELECT.format(source="_scout_sd", extra="", where=""))).rowcount
     db.execute(text("DROP TABLE IF EXISTS _scout_sd"))
     return counts
 
@@ -408,6 +515,7 @@ def rebuild_all(db: Session, formats: Iterable[str] = ALL_FORMATS) -> dict:
         db.execute(text("DELETE FROM scouting_bat_vs_style s USING matches m WHERE m.id = s.match_id AND m.match_format = :fmt"), {"fmt": fmt})
         db.execute(text("DELETE FROM scouting_bat_innings WHERE match_format = :fmt"), {"fmt": fmt})
         db.execute(text("DELETE FROM scouting_bowl_innings WHERE match_format = :fmt"), {"fmt": fmt})
+        db.execute(text("DELETE FROM scouting_field_innings s USING matches m WHERE m.id = s.match_id AND m.match_format = :fmt"), {"fmt": fmt})
         summary[fmt] = _rebuild_scope(db, *_scope_sql(None, fmt))
         db.commit()
         logger.info("scouting aggregates rebuilt for %s: %s", fmt, summary[fmt])

@@ -96,7 +96,7 @@ def is_batter_dismissed(dismissal_kind: str) -> bool:
     """
     Return True if this dismissal counts for batting average purposes.
 
-    'retired hurt' does NOT count as a dismissal.
+    'retired hurt' and 'retired not out' do NOT count as a dismissal.
     All other dismissal types (including retired out) do count.
 
     Args:

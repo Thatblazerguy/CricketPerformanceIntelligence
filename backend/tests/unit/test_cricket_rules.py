@@ -140,13 +140,18 @@ class TestIsBowlerWicket:
 class TestIsBatterDismissed:
     @pytest.mark.parametrize("kind", [
         "bowled", "caught", "caught and bowled", "lbw", "stumped",
-        "hit wicket", "run out", "obstructing the field", "retired out"
+        "hit wicket", "run out", "obstructing the field", "retired out",
+        "handled the ball", "hit the ball twice", "timed out",
     ])
     def test_dismissed_kinds(self, kind):
         assert is_batter_dismissed(kind) is True
 
     def test_retired_hurt_not_dismissed(self):
         assert is_batter_dismissed("retired hurt") is False
+
+    def test_retired_not_out_not_dismissed(self):
+        # Cricsheet records injury retirements as "retired not out" in newer files.
+        assert is_batter_dismissed("retired not out") is False
 
 
 # ============================================================

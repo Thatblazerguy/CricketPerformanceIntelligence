@@ -12,6 +12,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getPlayerSearchOptions, searchPlayers, suggestPlayers } from '../../services/api';
 import { Avatar, Badge, EmptyState, ErrorState, FilterField, PageHeader, Segmented, Skeleton } from '../../components/ui';
 import Icon from '../../components/icons';
+import AdvancedPlayerStats from './AdvancedPlayerStats';
 
 const FORMATS = [
   { id: '', label: 'All formats' },
@@ -122,6 +123,7 @@ export default function Players() {
   const [reload, setReload] = useState(0);
   const queryKey = params.toString();
   useEffect(() => {
+    if (params.get('mode') === 'advanced') return undefined;   // the advanced view runs its own queries
     const ctrl = new AbortController();
     setLoading(true);
     setError(null);
@@ -184,9 +186,24 @@ export default function Players() {
   const sortLabel = SORTS[data?.sort || sort]?.label;
   const scopeLabel = [FORMATS.find(f => f.id === format)?.label, get('competition'), gender ? (gender === 'male' ? 'Men' : 'Women') : null].filter(Boolean).join(' · ');
 
+  const mode = get('mode') === 'advanced' ? 'advanced' : 'directory';
+  const modeSwitch = (
+    <Segmented label="Player search mode" value={mode} options={[{ id: 'directory', label: 'Directory' }, { id: 'advanced', label: 'Advanced stats' }]}
+      onChange={m => setParams(m === 'advanced' ? { mode: 'advanced' } : {}, { replace: false })} />
+  );
+  if (mode === 'advanced') {
+    return (
+      <div className="space-y-5">
+        <PageHeader eyebrow="Players" title="Advanced player stats" actions={modeSwitch}
+          subtitle="One player's batting, bowling and fielding under any conditions: countries, home or away, opposition, years, innings and results." />
+        <AdvancedPlayerStats />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Players" title="Player directory"
+      <PageHeader eyebrow="Players" title="Player directory" actions={modeSwitch}
         subtitle="Search by name, initials, nickname spelling, team, nationality, role or bowling style. Stats reflect the selected format and filters." />
 
       <div className="panel relative z-20 divide-y divide-line">
